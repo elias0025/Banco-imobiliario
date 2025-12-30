@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Banco Imobiliário Online</title>
+    <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-database.js"></script>
+    
+    <style>
+        :root { --board-bg: #cde6d0; --tile-border: #333; }
+        body { font-family: 'Segoe UI', sans-serif; background-color: #2c3e50; color: white; display: flex; flex-direction: column; align-items: center; margin: 0; padding: 20px; }
+        
+        /* Lobby de Entrada */
+        #lobby { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(44, 62, 80, 0.95); display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 100; }
+        .lobby-box { background: white; padding: 30px; border-radius: 10px; color: #333; text-align: center; width: 300px; }
+        input { padding: 10px; margin: 10px 0; width: 90%; border: 1px solid #ccc; border-radius: 4px; }
+
+        /* Jogo Principal */
+        #game-ui { display: none; gap: 20px; flex-wrap: wrap; justify-content: center; }
+        #board { display: grid; grid-template-columns: repeat(6, 1fr); gap: 5px; width: 600px; background: var(--board-bg); padding: 10px; border-radius: 8px; color: #333; }
+        .tile { background: white; border: 1px solid var(--tile-border); min-height: 80px; padding: 5px; font-size: 0.8em; display: flex; flex-direction: column; position: relative;}
+        .tile-header { height: 15px; width: 100%; }
+        .color-red { background-color: #ff9999; } .color-blue { background-color: #99ccff; } .color-green { background-color: #99ff99; } .color-yellow { background-color: #ffff99; } .color-purple { background-color: #d2b4de; } .color-orange { background-color: #f39c12; } .special { background-color: #ddd; }
+        
+        .tokens-container { display: flex; gap: 2px; flex-wrap: wrap; justify-content: center; margin-top: auto;}
+        .token { width: 12px; height: 12px; border-radius: 50%; border: 1px solid #000; box-shadow: 1px 1px 2px rgba(0,0,0,0.5); }
+
+        #sidebar { width: 300px; background: #34495e; padding: 15px; border-radius: 8px; }
+        .btn { background: #e67e22; color: white; border: none; padding: 10px; cursor: pointer; width: 100%; margin-bottom: 5px; border-radius: 4px; }
+        .btn:disabled { background: #7f8c8d; cursor: not-allowed; }
+        #log { background: #ecf0f1; color: #333; height: 150px; overflow-y: scroll; padding: 5px; font-size: 0.8em; margin-top: 10px; border-radius: 4px; }
+        .player-card { background: #ecf0f1; color: #333; padding: 5px; margin-bottom: 5px; border-radius: 4px; border-left: 5px solid transparent; display: flex; justify-content: space-between;}
+        .active-turn { border-left: 5px solid #e74c3c; background: #fff; font-weight: bold; }
+        #room-id-display { color: yellow; font-weight: bold; margin-bottom: 10px; }
+    </style>
+</head>
+<body>
+
+    <div id="lobby">
+        <div class="lobby-box">
+            <h2>Banco Imobiliário</h2>
+            <input type="text" id="input-room" placeholder="Nome da Sala (ex: sala1)">
+            <input type="text" id="input-name" placeholder="Seu Nome">
+            <button class="btn" onclick="joinGame()">ENTRAR / CRIAR SALA</button>
+            <p style="font-size: 0.8em; color: #666;">Compartilhe o nome da sala com seus amigos.</p>
+        </div>
+    </div>
+
+    <h1 id="game-title">Banco Imobiliário Web</h1>
+    <div id="room-id-display"></div>
+
+    <div id="game-ui">
+        <div id="board"></div>
+        <div id="sidebar">
+            <h3 id="turn-indicator">Aguardando jogadores...</h3>
+            <div id="dice-display" style="text-align: center; font-size: 24px; margin: 10px 0;">🎲 -</div>
+            
+            <button id="btn-roll" class="btn" onclick="actionRoll()" disabled>Jogar Dados</button>
+            <button id="btn-buy" class="btn" onclick="actionBuy()" disabled>Comprar Propriedade</button>
+            <button id="btn-end" class="btn" onclick="actionEnd()" disabled>Passar a Vez</button>
+            
+            <h4>Jogadores</h4>
+            <div id="players-list"></div>
+            <h4>Histórico</h4>
+            <div id="log"></div>
+        </div>
+    </div>
+
+<script>
+    // -----------------------------------------------------------
+    apiKey: "AIzaSyB6w1U2qnS5dnbs5A2-2SNSiFxHdKyEXdA",
+
+  authDomain: "banco-imob-elias.firebaseapp.com",
+
+  projectId: "banco-imob-elias",
+
+  storageBucket: "banco-imob-elias.firebasestorage.app",
+
+  messagingSenderId: "711695834736",
+
+  appId: "1:711695834736:web:6802f702184fa1ee6f1eb5"
+    // -----------------------------------------------------------
+    const firebaseConfig = {
+        apiKey: "SUA_API_KEY_AQUI",
+        authDomain: "SEU_PROJETO.firebaseapp.com",
+        databaseURL: "https://SEU_PROJETO-default-rtdb.firebaseio.com",
+        projectId: "SEU_PROJETO_ID",
+        storageBucket: "SEU_PROJETO.appspot.com",
+        messagingSenderId: "NUMERO",
+        appId: "ID_DO_APP"
+    };
+    // Inicializa Firebase
+    if (!firebase.apps.length) {
+        firebase.initializeApp(firebaseConfig);
+    }
+    const db = firebase.database();
+
+    // -----------------------------------------------------------
+    // 2. LÓGICA DO JOGO
+    // -----------------------------------------------------------
+    
+    // Configuração Fixa do Tabuleiro
+    const PROPERTIES_DATA = [
+        { name: "Início", type: "start", price: 0 },
+        { name: "Av. Paulista", type: "property", group: "blue", price: 100, rent: 10 },
+        { name: "Sorte", type: "luck", price: 0 },
+        { name: "Av. Brasil", type: "property", group: "blue", price: 120, rent: 12 },
+        { name: "Imposto", type: "tax", price: 0 },
+        { name: "Copacabana", type: "property", group: "green", price: 200, rent: 20 },
+        { name: "Ipanema", type: "property", group: "green", price: 220, rent: 22 },
+        { name: "Cadeia", type: "jail", price: 0 },
+        { name: "Av. Europa", type: "property", group: "red", price: 150, rent: 15 },
+        { name: "Rua Augusta", type: "property", group: "red", price: 180, rent: 18 },
+        { name: "Feriado", type: "parking", price: 0 },
+        { name: "Interlagos", type: "property", group: "yellow", price: 250, rent: 25 },
+        { name: "Morumbi", type: "property", group: "yellow", price: 280, rent: 28 },
+        { name: "Revés", type: "luck", price: 0 },
+        { name: "Leblon", type: "property", group: "purple", price: 300, rent: 30 },
+        { name: "Barra", type: "property", group: "purple", price: 320, rent: 32 },
+        { name: "Vá p/ Cadeia", type: "gotojail", price: 0 },
+        { name: "Brooklin", type: "property", group: "orange", price: 400, rent: 40 }
+    ];
+
+    const COLORS = ['red', 'blue', 'green', 'yellow', 'purple', 'orange'];
+    
+    // Variáveis Globais Locais
+    let myRoomId = "";
+    let myPlayerId = null; // Índice no array de jogadores (0 a 5)
+    let gameState = {
+        players: [], // {name, money, position, color, id}
+        boardOwners: Array(18).fill(null), // Índice do dono de cada casa
+        turnIndex: 0,
+        lastLog: "",
+        dice: 0,
+        status: "waiting" // waiting, rolling, buying
+    };
+
+    // --- FUNÇÕES DE CONEXÃO ---
+
+    function joinGame() {
+        const room = document.getElementById('input-room').value.trim();
+        const name = document.getElementById('input-name').value.trim();
+        if(!room || !name) return alert("Preencha sala e nome!");
+
+        myRoomId = room;
+        
+        // Referência à sala
+        const roomRef = db.ref('rooms/' + myRoomId);
+
+        roomRef.get().then((snapshot) => {
+            let data = snapshot.val();
+
+            if (!data) {
+                // Criar sala nova
+                data = {
+                    players: [{ name: name, money: 1500, position: 0, color: COLORS[0], jailed: false }],
+                    boardOwners: Array(18).fill(null),
+                    turnIndex: 0,
+                    lastLog: `Sala criada por ${name}`,
+                    dice: 0,
+                    status: "rolling"
+                };
+                myPlayerId = 0;
+                roomRef.set(data);
+            } else {
+                // Entrar em sala existente
+                if (data.players.length >= 6) return alert("Sala cheia!");
+                
+                // Verificar se já não estou logado (reconexão simples)
+                // Para simplificar, sempre adiciona novo se não for refresh
+                myPlayerId = data.players.length;
+                data.players.push({ name: name, money: 1500, position: 0, color: COLORS[myPlayerId], jailed: false });
+                data.lastLog = `${name} entrou no jogo.`;
+                roomRef.update(data);
+            }
+
+            // Ocultar Lobby e Iniciar Listener
+            document.getElementById('lobby').style.display = 'none';
+            document.getElementById('game-ui').style.display = 'flex';
+            document.getElementById('room-id-display').innerText = `Sala: ${myRoomId} | Você é: ${name}`;
+            
+            startListener();
+        });
+    }
+
+    function startListener() {
+        db.ref('rooms/' + myRoomId).on('value', (snapshot) => {
+            const data = snapshot.val();
+            if(data) {
+                gameState = data;
+                renderGame();
+            }
+        });
+    }
+
+    // --- FUNÇÕES DE AÇÃO (Enviadas ao Banco) ---
+
+    function updateRemoteState(msg) {
+        if(msg) gameState.lastLog = msg;
+        db.ref('rooms/' + myRoomId).set(gameState);
+    }
+
+    function actionRoll() {
+        if (gameState.turnIndex !== myPlayerId) return;
+
+        const d1 = Math.floor(Math.random() * 6) + 1;
+        const d2 = Math.floor(Math.random() * 6) + 1;
+        gameState.dice = d1 + d2;
+        
+        const player = gameState.players[myPlayerId];
+        
+        // Mover
+        let oldPos = player.position;
+        player.position = (player.position + gameState.dice) % 18;
+        
+        // Passou pelo início
+        let msg = `${player.name} tirou ${gameState.dice}.`;
+        if (player.position < oldPos) {
+            player.money += 200;
+            msg += " Ganhou $200 (Início).";
+        }
+
+        // Checar tile
+        const tile = PROPERTIES_DATA[player.position];
+        const ownerIdx = gameState.boardOwners[player.position];
+
+        gameState.status = "waiting_end"; // Default: só pode passar a vez
+
+        if (tile.type === 'property') {
+            if (ownerIdx === null) {
+                // Pode comprar
+                if (player.money >= tile.price) gameState.status = "can_buy";
+            } else if (ownerIdx !== myPlayerId) {
+                // Pagar aluguel
+                const owner = gameState.players[ownerIdx];
+                player.money -= tile.rent;
+                owner.money += tile.rent;
+                msg += ` Pagou $${tile.rent} para ${owner.name}.`;
+            }
+        } else if (tile.type === 'tax') {
+            player.money -= 100;
+            msg += " Pagou $100 de taxa.";
+        } else if (tile.type === 'gotojail') {
+            player.position = 7;
+            msg += " Foi preso!";
+        }
+
+        updateRemoteState(msg);
+    }
+
+    function actionBuy() {
+        if (gameState.turnIndex !== myPlayerId) return;
+        
+        const player = gameState.players[myPlayerId];
+        const tileIdx = player.position;
+        const tile = PROPERTIES_DATA[tileIdx];
+
+        if (player.money >= tile.price) {
+            player.money -= tile.price;
+            gameState.boardOwners[tileIdx] = myPlayerId;
+            gameState.status = "waiting_end";
+            updateRemoteState(`${player.name} comprou ${tile.name}.`);
+        }
+    }
+
+    function actionEnd() {
+        if (gameState.turnIndex !== myPlayerId) return;
+        
+        gameState.turnIndex = (gameState.turnIndex + 1) % gameState.players.length;
+        gameState.status = "rolling";
+        gameState.dice = 0;
+        updateRemoteState(`Vez de ${gameState.players[gameState.turnIndex].name}.`);
+    }
+
+    // --- RENDERIZAÇÃO (Visual) ---
+
+    function renderGame() {
+        // Renderizar Tabuleiro
+        const boardEl = document.getElementById('board');
+        boardEl.innerHTML = '';
+        PROPERTIES_DATA.forEach((tile, index) => {
+            const ownerIdx = gameState.boardOwners ? gameState.boardOwners[index] : null;
+            let borderColor = '#333';
+            if (ownerIdx !== null && ownerIdx !== undefined) {
+                borderColor = gameState.players[ownerIdx].color;
+            }
+
+            const div = document.createElement('div');
+            div.className = 'tile';
+            div.style.borderColor = ownerIdx !== null ? borderColor : '#333';
+            div.style.borderWidth = ownerIdx !== null ? '3px' : '1px';
+            
+            let headerClass = tile.group ? `color-${tile.group}` : 'special';
+            
+            div.innerHTML = `
+                <div class="tile-header ${headerClass}"></div>
+                <div class="tile-name">${tile.name}</div>
+                <div class="tile-price">${tile.type === 'property' && ownerIdx === null ? '$'+tile.price : ''}</div>
+                <div class="tokens-container" id="tile-${index}"></div>
+            `;
+            boardEl.appendChild(div);
+        });
+
+        // Renderizar Peões
+        gameState.players.forEach((p, idx) => {
+            const container = document.getElementById(`tile-${p.position}`);
+            if (container) {
+                const token = document.createElement('div');
+                token.className = 'token';
+                token.style.backgroundColor = p.color;
+                token.title = p.name;
+                container.appendChild(token);
+            }
+        });
+
+        // Atualizar Painel
+        const isMyTurn = gameState.turnIndex === myPlayerId;
+        const currentP = gameState.players[gameState.turnIndex];
+        
+        document.getElementById('turn-indicator').innerText = `Vez de: ${currentP.name}`;
+        document.getElementById('dice-display').innerText = gameState.dice > 0 ? `🎲 ${gameState.dice}` : "🎲 -";
+
+        // Botões
+        document.getElementById('btn-roll').disabled = !(isMyTurn && gameState.status === 'rolling');
+        document.getElementById('btn-buy').disabled = !(isMyTurn && gameState.status === 'can_buy');
+        document.getElementById('btn-end').disabled = !(isMyTurn && (gameState.status === 'waiting_end' || gameState.status === 'can_buy'));
+
+        // Lista de Jogadores
+        const list = document.getElementById('players-list');
+        list.innerHTML = '';
+        gameState.players.forEach((p, idx) => {
+            const div = document.createElement('div');
+            div.className = `player-card ${idx === gameState.turnIndex ? 'active-turn' : ''}`;
+            div.innerHTML = `<span style="color:${p.color}">●</span> ${p.name} <b>$${p.money}</b>`;
+            list.appendChild(div);
+        });
+
+        // Log
+        const logEl = document.getElementById('log');
+        logEl.innerHTML = `<div>> ${gameState.lastLog}</div>` + logEl.innerHTML;
+    }
+
+</script>
+</body>
+</html>
